@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">专注锁</string>
+
+    <string name="accessibility_service_label">专注锁 · 守护</string>
+    <string name="accessibility_service_description">专注期间提供锁定保护：拦截返回键和最近任务键；若打开不在允许列表中的应用，会自动回到专注页，帮助你管住自己。</string>
+
+    <string name="channel_focus">专注进行中</string>
+    <string name="channel_focus_done">专注结束提醒</string>
+
+    <string name="focus_notif_title">专注进行中</string>
+    <string name="focus_notif_text">剩余 %1$s，保持专注 ✊</string>
+    <string name="focus_notif_remaining">剩余 %1$s</string>
+
+    <string name="done_notif_title">专注完成 🎉</string>
+    <string name="done_notif_text">你完成了 %1$s 分钟的专注</string>
+</resources>

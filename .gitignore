@@ -1,0 +1,25 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+
+# signing secrets - never commit
+keystore.properties
+keystore/release.keystore
+
+# kotlin build temp files
+.kotlin
+.kotlin/**
+
+# build outputs
+*.apk
+*.aab
+
+# marketing assets - keep private
+营销物料/
