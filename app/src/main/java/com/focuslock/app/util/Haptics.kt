@@ -5,9 +5,11 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import com.focuslock.app.FocusSession
 
-/** 结束提醒：多段强震动（尽力而为）。 */
+/** 结束提醒：多段强震动（用户可在设置里关闭）。 */
 fun vibrateFinish(context: Context) {
+    if (!FocusSession.vibrateEnabled(context)) return
     try {
         val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator?
             ?: return

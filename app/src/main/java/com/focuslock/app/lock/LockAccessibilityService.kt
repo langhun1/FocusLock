@@ -12,6 +12,7 @@ import com.focuslock.app.focus.FocusActivity
 import com.focuslock.app.util.defaultDialerPackage
 import com.focuslock.app.util.defaultSmsPackage
 import com.focuslock.app.util.enabledImePackages
+import com.focuslock.app.util.homeLauncherPackage
 
 /**
  * 强锁守护（仅在"工作段"生效，休息段完全放行）。
@@ -42,15 +43,6 @@ class LockAccessibilityService : AccessibilityService() {
         "com.android.documentsui",
     )
 
-    /**
-     * 最近任务界面的特征词。Android 10+ 手势导航的 Overview 通常由桌面
-     * （Launcher / QuickStep）提供，各家 ROM 类名不同，用一组关键词兜住主流实现。
-     */
-    private val recentsMarkers = listOf(
-        "recents", "overview", "taskview", "taskpreview", "taskswitcher",
-        "task_switcher", "recentapps", "recent_apps", "switcher", "snapshot",
-    )
-
     override fun onServiceConnected() {
         super.onServiceConnected()
     }
@@ -68,21 +60,16 @@ class LockAccessibilityService : AccessibilityService() {
         activeWindow()?.root?.packageName?.toString()
     } catch (_: Throwable) { null }
 
-    private fun isRecentsWindow(cls: String?): Boolean {
-        val c = (cls ?: "").lowercase()
-        return c.isNotEmpty() && recentsMarkers.any { c.contains(it) }
-    }
-
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         event ?: return false
         if (!guardActive()) return false
         if (event.keyCode != KeyEvent.KEYCODE_BACK && event.keyCode != KeyEvent.KEYCODE_APP_SWITCH) return false
 
-        // 焦点在允许应用上时放行，让白名单应用可正常导航
+        // 焦点在允许窗口（专注页/桌面/白名单应用）上时放行
         val top = activePackage()
         if (top != null && isAllowed(top, null)) return false
 
-        // 其余情况（专注页自身、桌面、设置、最近任务、未知窗口）一律拦截
+        // 非允许窗口（其它应用）时拦截
         return true
     }
 
@@ -114,17 +101,17 @@ class LockAccessibilityService : AccessibilityService() {
     private fun isAllowed(pkg: String, cls: String?): Boolean {
         if (pkg == packageName) return true
 
-        // 最近任务界面：一律拦截（这是"上滑按住回桌面"的入口）
-        if (isRecentsWindow(cls)) return false
+        // 桌面（Launcher）：允许返回桌面 —— 温和锁模式
+        if (pkg == homeLauncherPackage(this)) return true
 
-        // 通知栏 / 快捷设置 / 锁屏：放行（保留看通知、回消息能力）
+        // 通知栏 / 快捷设置 / 最近任务 / 锁屏：放行（保留看通知、回消息）
         if (pkg == "com.android.systemui") return true
         if (pkg in systemUiPackages) return true
         if (pkg == defaultDialerPackage(this)) return true
         if (pkg == defaultSmsPackage(this)) return true
         if (pkg in enabledImePackages(this)) return true
 
-        // 桌面（Launcher）不在豁免内 → 会被拉回；用户白名单应用放行
+        // 其余任何非白名单应用 → 立刻切回专注锁
         return FocusSession.isWhitelisted(this, pkg)
     }
 
@@ -139,11 +126,7 @@ class LockAccessibilityService : AccessibilityService() {
         if (top != null && isAllowed(top, topCls)) return
         if (top != null && top != bouncedPkg) return
 
-        // 若当前停在最近任务界面：先按返回关掉它，再拉起专注页（双保险）
-        if (isRecentsWindow(topCls)) {
-            try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) { }
-        }
-
+        // 打开了非允许应用：直接切回专注锁
         try {
             startActivity(
                 Intent(this, FocusActivity::class.java)

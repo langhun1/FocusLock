@@ -392,16 +392,16 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("屏幕固定（强锁关键）", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("屏幕固定（可选强锁）", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
                         Text(
                             when {
                                 pinOn && sysPinning ->
-                                    "已启用 · 系统层面禁止 Home / 最近任务手势"
+                                    "强锁模式：无法返回桌面（Home / 上滑失效）"
                                 pinOn && !sysPinning ->
-                                    "⚠️ 系统「固定屏幕」未开启，点此去开启，否则上滑仍可能退出"
+                                    "⚠️ 已选强锁，但系统「固定屏幕」未开启，点此去开启"
                                 else ->
-                                    "开启后可彻底挡住 Home 键与上滑手势"
+                                    "关闭＝允许返回桌面；打开其它应用会自动切回专注锁"
                             },
                             color = when {
                                 pinOn && !sysPinning -> WarnAmber
@@ -417,6 +417,34 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
                         onCheckedChange = {
                             pinOn = it
                             FocusSession.setPinEnabled(context, it)
+                        },
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                // 结束震动
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    var vibrateOn by rememberSaveable { mutableStateOf(FocusSession.vibrateEnabled(context)) }
+                    Column(Modifier.weight(1f)) {
+                        Text("结束震动", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (vibrateOn) "专注结束 / 阶段切换时会震动提醒"
+                            else "已关闭 · 只保留提示音和通知",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = vibrateOn,
+                        onCheckedChange = {
+                            vibrateOn = it
+                            FocusSession.setVibrateEnabled(context, it)
                         },
                     )
                 }

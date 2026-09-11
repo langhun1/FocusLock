@@ -37,6 +37,7 @@ object FocusSession {
     private const val KEY_TOTAL_MIN = "total_focused_minutes"
     private const val KEY_COUNT = "completed_count"
     private const val KEY_PIN = "pin_screen"
+    private const val KEY_VIBRATE = "vibrate_enabled"
     private const val KEY_WHITELIST = "whitelist_pkgs"
 
     // 番茄钟默认参数
@@ -241,11 +242,21 @@ object FocusSession {
     fun totalMinutes(context: Context): Long = prefs(context).getLong(KEY_TOTAL_MIN, 0L)
     fun completedCount(context: Context): Int = prefs(context).getInt(KEY_COUNT, 0)
 
-    // ================= 偏好：屏幕固定 =================
+    // ================= 偏好：屏幕固定 / 震动 =================
 
-    fun pinEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_PIN, true)
+    /**
+     * 屏幕固定（强锁模式）：开启后无法返回桌面。
+     * 默认为 false —— 即"允许回桌面，打开其它应用才拉回"的温和锁模式。
+     */
+    fun pinEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_PIN, false)
     fun setPinEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_PIN, enabled).apply()
+    }
+
+    /** 结束/阶段切换时是否震动。 */
+    fun vibrateEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_VIBRATE, true)
+    fun setVibrateEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VIBRATE, enabled).apply()
     }
 
     // ================= 偏好：白名单应用 =================
