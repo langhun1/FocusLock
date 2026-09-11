@@ -14,7 +14,7 @@ FocusLock is a minimalist Android "digital lockbox" app. Set a timer, and your p
 
 ## ✨ Features
 
-- **Hard lock** — intercepts Back / Home / Recents / app-switching during a focus session via an Accessibility Service + Screen Pinning. The only way out is rebooting the phone (system-level, unavoidable on any app).
+- **Hard lock** — intercepts Back / Home / Recents / app-switching / recents-gestures during a focus session. Watches window-layer changes (so gesture-nav "swipe up and hold" can't slip through), closes the Overview screen and yanks you back to the focus screen; if you swipe the app away from Recents, it relaunches instantly. Only a reboot gets you out.
 - **Notification bar stays usable** — read and reply to messages while locked. Incoming calls always work.
 - **🍅 Pomodoro mode** — work → short break → work… auto-looping, with a long break every 4 rounds. Breaks unlock automatically.
 - **📊 Stats** — a calendar heatmap of daily focus time, a 14-day bar chart, and streaks.
@@ -65,13 +65,16 @@ Output APKs are under `app/build/outputs/apk/`.
 
 ## 🧠 How the lock works
 
-Android won't let a normal app fully trap the user, so FocusLock combines three layers:
+Android won't let a normal app fully trap the user, so FocusLock stacks four layers:
 
-1. **Accessibility Service** — swallows Back / Recents and bounces you back to the focus screen whenever a non-allowed app comes to the foreground (with an active-window re-check to avoid false triggers).
-2. **Screen Pinning (`startLockTask`)** — makes the Home key a no-op.
-3. **Foreground Service + WakeLock** — keeps the countdown accurate even with the screen off, and fires vibration/sound at the end.
+1. **Accessibility Service** — swallows Back / Recents keys, and watches both `WINDOW_STATE_CHANGED` **and** `WINDOWS_CHANGED` events. Gesture-nav's "swipe up and hold" opens Overview without a key event, so the window-layer listener is what catches it.
+2. **Recents / launcher interception** — when the Overview screen appears, the service closes it and relaunches the focus screen; the Launcher (home) is not whitelisted, so pressing Home bounces straight back.
+3. **Task-removal recovery** — if you swipe the app away from Recents, the foreground service (`START_STICKY`) notices via `onTaskRemoved` and pulls the focus screen back immediately.
+4. **Screen Pinning (`startLockTask`)** — with the system's *Screen pinning* switch on, Android itself disables Home and the recents gesture: the strongest layer. The app shows a warning (and a shortcut) when that system switch is off.
 
-> ⚠️ Honest limit: any app can be bypassed by rebooting, force-stopping, or `adb uninstall`. A 100%-kiosk lock needs Device Owner mode, which is a separate setup.
+Plus: **Foreground Service + WakeLock** keeps the countdown accurate with the screen off and fires vibration/sound at the end.
+
+> ⚠️ Honest limit: rebooting, force-stopping, or `adb uninstall` can always bypass any app. A 100%-kiosk lock needs Device Owner mode (a separate provisioning setup).
 
 ## 📦 Backup & restore
 

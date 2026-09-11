@@ -86,23 +86,38 @@ class FocusService : Service() {
                         FocusSession.start(this, minutes)
                     }
                 }
-                ensureChannels(this)
-                startAsForeground(buildRunningNotification())
-                acquireWakeLock()
-                scheduleTicker()
-                scheduleStageEnd()
+                resumeIfActive()
             }
-            ACTION_RESUME -> {
-                if (FocusSession.isActive(this)) {
-                    ensureChannels(this)
-                    startAsForeground(buildRunningNotification())
-                    acquireWakeLock()
-                    scheduleTicker()
-                    scheduleStageEnd()
-                }
-            }
+            // ACTION_RESUME，或 null（START_STICKY 被系统重启）：恢复已有会话
+            else -> resumeIfActive()
         }
-        return START_NOT_STICKY
+        return START_STICKY
+    }
+
+    private fun resumeIfActive() {
+        if (FocusSession.isActive(this)) {
+            ensureChannels(this)
+            startAsForeground(buildRunningNotification())
+            acquireWakeLock()
+            scheduleTicker()
+            scheduleStageEnd()
+        } else {
+            stopSelf()
+        }
+    }
+
+    /**
+     * 用户从「最近任务」把应用划掉时触发：
+     * 工作段立刻把专注页拉回来，避免"划掉即解锁"。
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (FocusSession.isActive(this)) {
+            launchFocusScreen()
+            // 服务自身继续存活（START_STICKY + 重新调度计时）
+            scheduleStageEnd()
+            scheduleTicker()
+        }
     }
 
     private fun startAsForeground(notification: Notification) {

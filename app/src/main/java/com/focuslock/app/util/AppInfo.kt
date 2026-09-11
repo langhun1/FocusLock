@@ -73,6 +73,26 @@ fun openAccessibilitySettings(context: Context) {
     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
+/** 系统「固定屏幕」是否已启用（Settings.Secure: lock_to_app_enabled）。 */
+fun isScreenPinningEnabled(context: Context): Boolean = try {
+    Settings.Secure.getInt(context.contentResolver, "lock_to_app_enabled", 0) == 1
+} catch (_: Throwable) { false }
+
+/** 打开系统「安全」设置页（「固定屏幕」开关在里面）。 */
+fun openSecuritySettings(context: Context) {
+    try {
+        context.startActivity(
+            Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: Throwable) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Throwable) { }
+    }
+}
+
 fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     return try {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager?

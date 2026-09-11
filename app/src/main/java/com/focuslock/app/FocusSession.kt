@@ -118,11 +118,12 @@ object FocusSession {
         return (p.getLong(KEY_END_AT, 0L) - p.getLong(KEY_START_AT, 0L)).coerceAtLeast(0L)
     }
 
-    private fun startStage(context: Context, phase: Phase, minutes: Long) {
+    /** 开启一个阶段。durationMillis 为**毫秒**（调用方已换算好）。 */
+    private fun startStage(context: Context, phase: Phase, durationMillis: Long) {
         val now = System.currentTimeMillis()
         prefs(context).edit()
             .putLong(KEY_START_AT, now)
-            .putLong(KEY_END_AT, now + minutes * 60_000L)
+            .putLong(KEY_END_AT, now + durationMillis)
             .putString(KEY_PHASE, if (phase == Phase.WORK) "work" else "break")
             .apply()
     }

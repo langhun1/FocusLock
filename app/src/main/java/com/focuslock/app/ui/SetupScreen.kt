@@ -62,8 +62,10 @@ import com.focuslock.app.focus.FocusService
 import com.focuslock.app.lock.LockAccessibilityService
 import com.focuslock.app.util.isAccessibilityServiceEnabled
 import com.focuslock.app.util.isIgnoringBatteryOptimizations
+import com.focuslock.app.util.isScreenPinningEnabled
 import com.focuslock.app.util.LicenseManager
 import com.focuslock.app.util.openAccessibilitySettings
+import com.focuslock.app.util.openSecuritySettings
 import com.focuslock.app.util.requestIgnoreBatteryOptimizations
 
 private val DURATION_PRESETS = listOf(5, 10, 15, 25, 45, 60, 90, 120)
@@ -96,6 +98,8 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
     val active = FocusSession.isActive(context)
     val guardOn = isAccessibilityServiceEnabled(context, LockAccessibilityService::class.java)
     val batteryOk = isIgnoringBatteryOptimizations(context)
+    val sysPinning = isScreenPinningEnabled(context)
+    var pinOn by rememberSaveable { mutableStateOf(FocusSession.pinEnabled(context)) }
     val whitelistCount = FocusSession.whitelist(context).size
     val totalMinutes = FocusSession.totalMinutes(context)
     val completedCount = FocusSession.completedCount(context)
@@ -383,14 +387,30 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(enabled = pinOn && !sysPinning) { openSecuritySettings(context) }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    var pinOn by rememberSaveable { mutableStateOf(FocusSession.pinEnabled(context)) }
                     Column(Modifier.weight(1f)) {
-                        Text("屏幕固定", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("屏幕固定（强锁关键）", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
-                        Text("兜底防 Home 键/手势退出（开启后按系统提示确认固定）", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        Text(
+                            when {
+                                pinOn && sysPinning ->
+                                    "已启用 · 系统层面禁止 Home / 最近任务手势"
+                                pinOn && !sysPinning ->
+                                    "⚠️ 系统「固定屏幕」未开启，点此去开启，否则上滑仍可能退出"
+                                else ->
+                                    "开启后可彻底挡住 Home 键与上滑手势"
+                            },
+                            color = when {
+                                pinOn && !sysPinning -> WarnAmber
+                                pinOn && sysPinning -> AccentGreen
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
                     }
                     Switch(
                         checked = pinOn,

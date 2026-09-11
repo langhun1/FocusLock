@@ -93,6 +93,10 @@ class FocusActivity : ComponentActivity() {
         super.onResume()
         hideSystemNavigation()
         syncLockTask(FocusSession.currentPhase(this))
+        // 用户可能刚从「最近任务」划掉过应用（服务被杀）：确保计时前台服务在跑
+        if (FocusSession.isActive(this)) {
+            FocusService.resume(this)
+        }
     }
 
     private fun syncLockTask(phase: Phase) {
