@@ -20,13 +20,28 @@ import com.focuslock.app.util.homeLauncherPackage
  * 拦截层次：
  * 1) 按键：返回 / 最近任务（三键导航）；
  * 2) 窗口事件：同时监听 WINDOW_STATE_CHANGED 与 WINDOWS_CHANGED ——
- *    手势导航"上滑悬停"进入最近任务时往往只发后者，只监听前者会漏判；
- * 3) 最近任务 / 桌面：识别到立即关闭并拉回专注页；
- * 4) 通知栏（下拉回消息 / 快捷开关）保留放行。
+ *    手势导航"上滑悬停"进最近任务时往往只发后者，只监听前者会漏判；
+ * 3) **700ms 看门狗**：即使窗口事件被漏发/被系统吞掉，也会把非允许窗口拉回；
+ * 4) 非允许应用 / 最近任务立即关闭并拉回专注页。
  *
- * 极限：常规操作退不出去，唯一硬解是重启手机 / 卸载 / adb（系统级，任何 App 都拦不住）。
+ * 两种档位：
+ * - 温和锁（默认）：允许返回桌面、保留通知栏，打开其它应用才拉回；
+ * - 禅定模式（strict）：**连桌面和通知栏一起锁死**，Home 键形同虚设，只留电话/短信/输入法。
+ *
+ * 极限：强制停止、重启、卸载仍是系统级出口（任何普通 App 都拦不住）。
  */
 class LockAccessibilityService : AccessibilityService() {
+
+    private companion object {
+        /** 工作段看门狗轮询间隔。 */
+        const val WATCHDOG_MS = 700L
+        /** 空闲时轮询间隔（只为尽快发现工作段开始）。 */
+        const val IDLE_MS = 2000L
+        /** 同一来源短时间内的拉回去重窗口。 */
+        const val BOUNCE_DEBOUNCE_MS = 900L
+        /** 拉回延迟：留给窗口切换一点时间，到点后还会复核顶层窗口。 */
+        const val BOUNCE_DELAY_MS = 120L
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastBouncePkg: String? = null
@@ -43,8 +58,39 @@ class LockAccessibilityService : AccessibilityService() {
         "com.android.documentsui",
     )
 
+    /** 电话相关：禅定模式下也必须放行，否则来电界面会被弹掉。 */
+    private val callPackages = setOf(
+        "com.android.incallui",
+        "com.android.server.telecom",
+        "com.android.phone",
+        "com.android.dialer",
+        "com.google.android.dialer",
+    )
+
+    /** 看门狗：兜住漏发的窗口事件，并让禅定模式下的 Home 键形同虚设。 */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (guardActive()) {
+                val top = activePackage()
+                if (top != null && !isAllowed(top, activeClass())) {
+                    bounceSoon(top)
+                }
+                handler.postDelayed(this, WATCHDOG_MS)
+            } else {
+                handler.postDelayed(this, IDLE_MS)
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onInterrupt() { }
@@ -58,6 +104,10 @@ class LockAccessibilityService : AccessibilityService() {
 
     private fun activePackage(): String? = try {
         activeWindow()?.root?.packageName?.toString()
+    } catch (_: Throwable) { null }
+
+    private fun activeClass(): String? = try {
+        activeWindow()?.root?.className?.toString()
     } catch (_: Throwable) { null }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -86,30 +136,38 @@ class LockAccessibilityService : AccessibilityService() {
         val cls = event.className?.toString()
 
         if (isAllowed(pkg, cls)) return
+        bounceSoon(pkg)
+    }
 
-        // 去重：同一来源短时间内只弹一次
+    /** 去重 + 异步拉回，避免窗口事件风暴导致连环 startActivity。 */
+    private fun bounceSoon(pkg: String) {
         val now = System.currentTimeMillis()
-        if (pkg == lastBouncePkg && now - lastBounceAt < 2500L) return
+        if (pkg == lastBouncePkg && now - lastBounceAt < BOUNCE_DEBOUNCE_MS) return
         lastBouncePkg = pkg
         lastBounceAt = now
-
-        // 更快拉回（手势"上滑悬停"留给用户的操作窗口很短）
-        handler.postDelayed({ bounceBack(pkg) }, 250L)
+        handler.postDelayed({ bounceBack(pkg) }, BOUNCE_DELAY_MS)
     }
 
     /** 判断某个前台窗口是否放行。 */
     private fun isAllowed(pkg: String, cls: String?): Boolean {
         if (pkg == packageName) return true
 
-        // 桌面（Launcher）：允许返回桌面 —— 温和锁模式
-        if (pkg == homeLauncherPackage(this)) return true
-
-        // 通知栏 / 快捷设置 / 最近任务 / 锁屏：放行（保留看通知、回消息）
-        if (pkg == "com.android.systemui") return true
         if (pkg in systemUiPackages) return true
+        if (pkg in callPackages) return true
         if (pkg == defaultDialerPackage(this)) return true
         if (pkg == defaultSmsPackage(this)) return true
         if (pkg in enabledImePackages(this)) return true
+
+        // 严格拦截的两种情形：
+        //  - 用户开了「禅定模式」；
+        //  - 用户开了「屏幕固定」—— 因为固定本身能被系统取消，只有连桌面和通知栏一起
+        //    拦掉，取消固定的入口（上滑悬停露出的概览）才会被立刻弹回。
+        val hardGuard = FocusSession.strictEnabled(this) || FocusSession.pinEnabled(this)
+        if (!hardGuard) {
+            // 温和锁：允许返回桌面；通知栏 / 快捷设置 / 最近任务 / 锁屏放行
+            if (pkg == homeLauncherPackage(this)) return true
+            if (pkg == "com.android.systemui") return true
+        }
 
         // 其余任何非白名单应用 → 立刻切回专注锁
         return FocusSession.isWhitelisted(this, pkg)

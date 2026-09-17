@@ -17,6 +17,7 @@ import com.focuslock.app.FocusSession
 import com.focuslock.app.MainActivity
 import com.focuslock.app.Phase
 import com.focuslock.app.R
+import com.focuslock.app.admin.KioskManager
 import com.focuslock.app.util.vibrateFinish
 
 /**
@@ -74,6 +75,9 @@ class FocusService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 会话期间持续落实 Device Owner 强锁策略（未配成 Owner 时无副作用）
+        KioskManager.applyDeviceOwnerPolicies(this)
+
         when (intent?.action) {
             ACTION_START -> {
                 val minutes = intent.getIntExtra(EXTRA_MINUTES, 25)

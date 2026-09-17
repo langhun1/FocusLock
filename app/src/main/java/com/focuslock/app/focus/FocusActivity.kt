@@ -2,6 +2,8 @@ package com.focuslock.app.focus
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -53,6 +55,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.focuslock.app.FocusSession
 import com.focuslock.app.MainActivity
 import com.focuslock.app.Phase
+import com.focuslock.app.admin.KioskManager
 import com.focuslock.app.ui.AccentBlue
 import com.focuslock.app.ui.AccentGreen
 import com.focuslock.app.ui.DangerRed
@@ -65,6 +68,30 @@ import kotlinx.coroutines.delay
 
 /** 专注页：工作段 = 黑底锁机倒计时；休息段 = 柔和倒计时（不锁，可自由活动）。 */
 class FocusActivity : ComponentActivity() {
+
+    private companion object {
+        /** 重新固定轮询间隔：用户一取消固定，最多这么久就被重新固定回去。 */
+        const val REPIN_INTERVAL_MS = 600L
+    }
+
+    private val lockHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * 反「取消固定」看门狗。
+     *
+     * 非 Device Owner 的屏幕固定是**系统允许用户自行取消的**（手势导航下"上滑悬停"
+     * 会露出取消固定入口）。这里持续检查 Lock Task 状态，一旦发现被取消就立刻重新固定，
+     * 让用户的取消动作"卡不住"。配合无障碍守护的严格拦截，把取消固定的瞬间也拉回专注页。
+     */
+    private val repinTask = object : Runnable {
+        override fun run() {
+            val ctx = this@FocusActivity
+            if (KioskManager.shouldEngageWorkLock(ctx) && !KioskManager.isLockTaskActive(ctx)) {
+                KioskManager.enterWorkLock(ctx)
+            }
+            lockHandler.postDelayed(this, REPIN_INTERVAL_MS)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,19 +120,47 @@ class FocusActivity : ComponentActivity() {
         super.onResume()
         hideSystemNavigation()
         syncLockTask(FocusSession.currentPhase(this))
+        // 反「取消固定」看门狗：固定状态被系统/用户解除后自动重新固定
+        lockHandler.removeCallbacks(repinTask)
+        lockHandler.postDelayed(repinTask, REPIN_INTERVAL_MS)
         // 用户可能刚从「最近任务」划掉过应用（服务被杀）：确保计时前台服务在跑
         if (FocusSession.isActive(this)) {
             FocusService.resume(this)
         }
     }
 
+    override fun onPause() {
+        // 退到后台时停掉轮询（重新固定必须在前台 Activity 上调用）
+        lockHandler.removeCallbacks(repinTask)
+        super.onPause()
+    }
+
+    /**
+     * 工作段进入 / 退出强锁。
+     *
+     * - 已配成 Device Owner：无条件进入真 Lock Task（Home / 最近任务 / 状态栏 / 电源菜单全禁），
+     *   用户无法取消固定，也无法强制停止或卸载。
+     * - 未配成 Device Owner：沿用原来的「屏幕固定」开关（用户仍可用返回+最近任务取消固定）。
+     */
     private fun syncLockTask(phase: Phase) {
-        val shouldLock = phase == Phase.WORK && FocusSession.isWorkStage(this) &&
-            FocusSession.pinEnabled(this)
-        try {
-            // 幂等调用：重复 start/stop 无副作用；异常（未锁定等）忽略
-            if (shouldLock) startLockTask() else stopLockTask()
-        } catch (_: Throwable) { }
+        val workActive = phase == Phase.WORK && FocusSession.isWorkStage(this)
+        val owner = KioskManager.isDeviceOwner(this)
+        val shouldLock = workActive && (owner || FocusSession.pinEnabled(this))
+        if (shouldLock) {
+            KioskManager.enterWorkLock(this)
+        } else {
+            KioskManager.exitWorkLock(this)
+        }
+    }
+
+    override fun onDestroy() {
+        lockHandler.removeCallbacksAndMessages(null)
+        // 会话仍在工作段时不要解锁（可能是系统回收后由前台服务重新拉起）；
+        // 否则说明专注已结束，恢复状态栏与 Lock Task。
+        if (!FocusSession.isWorkStage(this)) {
+            KioskManager.exitWorkLock(this)
+        }
+        super.onDestroy()
     }
 
     private fun hideSystemNavigation() {
@@ -118,7 +173,7 @@ class FocusActivity : ComponentActivity() {
 
     /** 结束整个番茄钟（已完成轮次已记录，仅停止后续循环）。 */
     private fun stopCycleAndFinish() {
-        try { stopLockTask() } catch (_: Throwable) { }
+        KioskManager.exitWorkLock(this)
         stopService(Intent(this, FocusService::class.java))
         FocusSession.abort(this)
         finish()
@@ -126,7 +181,7 @@ class FocusActivity : ComponentActivity() {
 
     /** 普通专注自然结束：结算兜底 + 完成页。 */
     private fun onNormalEnd(settledFirst: Boolean) {
-        try { stopLockTask() } catch (_: Throwable) { }
+        KioskManager.exitWorkLock(this)
         stopService(Intent(this, FocusService::class.java))
         if (settledFirst) openDoneScreen()
         finish()

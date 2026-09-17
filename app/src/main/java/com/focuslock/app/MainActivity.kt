@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.focuslock.app.admin.KioskManager
 import com.focuslock.app.focus.FocusActivity
 import com.focuslock.app.ui.BackupScreen
 import com.focuslock.app.ui.DoneDialog
@@ -30,6 +31,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // 已配成 Device Owner 时，每次进入界面都重新落实强锁策略（幂等，防被绕过）
+        KioskManager.applyDeviceOwnerPolicies(this)
 
         // 专注进行中：若从桌面进入，直接带用户回到专注页
         val wantsDone = intent?.getBooleanExtra(EXTRA_SHOW_DONE, false) == true

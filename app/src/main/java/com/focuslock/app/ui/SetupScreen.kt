@@ -1,9 +1,13 @@
 package com.focuslock.app.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -23,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -49,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +65,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focuslock.app.FocusSession
+import com.focuslock.app.admin.KioskManager
 import com.focuslock.app.focus.FocusActivity
 import com.focuslock.app.focus.FocusService
 import com.focuslock.app.lock.LockAccessibilityService
@@ -70,12 +79,16 @@ import com.focuslock.app.util.requestIgnoreBatteryOptimizations
 
 private val DURATION_PRESETS = listOf(5, 10, 15, 25, 45, 60, 90, 120)
 
+/** 自定义时长上限（分钟）。 */
+private const val CUSTOM_MINUTES_MAX = 720
+
 /** 主界面：选模式及时长 → 开始；守护服务 / 白名单 / 屏幕固定设置入口。 */
 @Composable
 fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBackup: () -> Unit) {
     val context = LocalContext.current
     var selectedMinutes by rememberSaveable { mutableIntStateOf(25) }
     var mode by rememberSaveable { mutableStateOf("focus") }   // focus | pomodoro
+    var customDialogOpen by remember { mutableStateOf(false) }
 
     // 从系统设置返回时刷新（无障碍/电池优化等状态）
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -96,6 +109,8 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
     val deviceCode = LicenseManager.formattedDeviceCode(context)
 
     val active = FocusSession.isActive(context)
+    val adminActive = KioskManager.isDeviceAdminActive(context)
+    var strictOn by rememberSaveable { mutableStateOf(FocusSession.strictEnabled(context)) }
     val guardOn = isAccessibilityServiceEnabled(context, LockAccessibilityService::class.java)
     val batteryOk = isIgnoringBatteryOptimizations(context)
     val sysPinning = isScreenPinningEnabled(context)
@@ -236,6 +251,14 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
                     label = { Text("$m 分钟") },
                 )
             }
+            item {
+                val isCustom = selectedMinutes !in DURATION_PRESETS
+                FilterChip(
+                    selected = isCustom,
+                    onClick = { customDialogOpen = true },
+                    label = { Text(if (isCustom) "$selectedMinutes 分钟 ✎" else "自定义…") },
+                )
+            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -345,6 +368,64 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
                         ) {
                             Text("去开启", fontSize = 13.sp)
                         }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                // 禅定模式：连桌面和通知栏一起锁死
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("禅定模式", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (strictOn) "已开启 · 专注期间 Home 键和通知栏也锁死（来电/短信仍可用）"
+                            else "关闭 · 专注期间可回桌面、可下拉通知栏",
+                            color = if (strictOn) AccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    Switch(
+                        checked = strictOn,
+                        onCheckedChange = {
+                            strictOn = it
+                            FocusSession.setStrictEnabled(context, it)
+                        },
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                // 防卸载：普通设备管理员，卸载前必须先取消激活
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !adminActive) { KioskManager.requestDeviceAdmin(context) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("防卸载", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (adminActive) "已激活 · 卸载前必须先取消激活（多一道防手滑）"
+                            else "未激活 · 开启后卸载 App 前必须先取消激活，点此开启",
+                            color = if (adminActive) AccentGreen else WarnAmber,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    if (adminActive) {
+                        Surface(color = AccentGreen.copy(alpha = 0.18f), shape = RoundedCornerShape(20.dp)) {
+                            Text("已开启", color = AccentGreen, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 18.sp)
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
@@ -485,16 +566,31 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
             Spacer(Modifier.height(12.dp))
         }
         Text(
-            if (mode == "pomodoro") {
-                "专注段长按屏幕可停止番茄钟\n休息段不锁定、可直接退出 · 来电和消息始终可用"
-            } else {
-                "专注期间仍可接打电话、下拉通知栏回复消息\n退出请长按倒计时屏幕"
+            when {
+                strictOn ->
+                    "禅定模式已开启：专注期间 Home 键、最近任务、通知栏全部锁死，" +
+                        "只能等到点自动解锁\n来电和短信始终可用"
+                mode == "pomodoro" ->
+                    "专注段进入锁定；休息段不锁定，可直接退出 · 来电和消息始终可用"
+                else ->
+                    "专注期间仍可接打电话、下拉通知栏回复消息\n退出请等倒计时结束"
             },
             color = Color(0xFF55555F),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
             lineHeight = 18.sp,
             modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    if (customDialogOpen) {
+        CustomDurationDialog(
+            initialMinutes = selectedMinutes,
+            onConfirm = { m ->
+                selectedMinutes = m
+                customDialogOpen = false
+            },
+            onDismiss = { customDialogOpen = false },
         )
     }
 
@@ -508,6 +604,86 @@ fun SetupScreen(onOpenWhitelist: () -> Unit, onOpenStats: () -> Unit, onOpenBack
             onDismiss = { upgradeOpen = false },
         )
     }
+}
+
+/** 复制文本到剪贴板，并弹一个短提示。 */
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    try {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, "$label 已复制", Toast.LENGTH_SHORT).show()
+    } catch (_: Throwable) { }
+}
+
+/** 自定义专注时长（分钟）。 */
+@Composable
+private fun CustomDurationDialog(
+    initialMinutes: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf(initialMinutes.toString()) }
+    val minutes = text.trim().toIntOrNull()
+    val valid = minutes != null && minutes in 1..CUSTOM_MINUTES_MAX
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义时长", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column {
+                Text(
+                    "输入专注分钟数（1 ~ $CUSTOM_MINUTES_MAX）",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { v -> text = v.filter { it.isDigit() }.take(4) },
+                    singleLine = true,
+                    placeholder = { Text("例如 137", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { if (valid) onConfirm(minutes!!) }),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (text.isNotEmpty() && !valid) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "请输入 1 ~ $CUSTOM_MINUTES_MAX 之间的整数",
+                        color = DangerRed,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "也可以直接输入任意值，例如 7 分钟热身、137 分钟深度工作",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 17.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (valid) onConfirm(minutes!!) },
+                enabled = valid,
+            ) {
+                Text(
+                    "确定",
+                    color = if (valid) AccentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+        containerColor = MaterialTheme.colorScheme.surface,
+    )
 }
 
 /** 专业版激活弹窗。 */
@@ -533,10 +709,18 @@ private fun ProUpgradeDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text("你的设备码", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(2.dp))
-                        Text(deviceCode, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("你的设备码", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(2.dp))
+                            Text(deviceCode, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = { copyToClipboard(context, "设备码", deviceCode) }) {
+                            Text("复制", color = AccentBlue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

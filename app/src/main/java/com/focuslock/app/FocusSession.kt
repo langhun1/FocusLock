@@ -2,6 +2,7 @@ package com.focuslock.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.Locale
@@ -26,6 +27,8 @@ object FocusSession {
     private const val PREFS = "focus_session"
     private const val KEY_START_AT = "start_at_millis"
     private const val KEY_END_AT = "end_at_millis"
+    private const val KEY_START_ELAPSED = "start_at_elapsed"   // 单调时钟，防改系统时间
+    private const val KEY_END_ELAPSED = "end_at_elapsed"
     private const val KEY_PHASE = "phase"              // "", "work", "break"
     private const val KEY_ROUND = "round"              // 已完成工作轮数
     private const val KEY_CYCLE = "cycle_enabled"
@@ -37,6 +40,7 @@ object FocusSession {
     private const val KEY_TOTAL_MIN = "total_focused_minutes"
     private const val KEY_COUNT = "completed_count"
     private const val KEY_PIN = "pin_screen"
+    private const val KEY_STRICT = "strict_lock"       // 禅定模式：连桌面和通知栏一起锁
     private const val KEY_VIBRATE = "vibrate_enabled"
     private const val KEY_WHITELIST = "whitelist_pkgs"
 
@@ -51,14 +55,27 @@ object FocusSession {
 
     // ================= 会话（普通专注 / 番茄钟共用） =================
 
+    /**
+     * 写入阶段计时：墙钟（重启后兜底）+ 单调时钟（改系统时间无效）。
+     * 必须在同一个 Editor 上链式调用，保证两个时钟取自同一时刻。
+     */
+    private fun SharedPreferences.Editor.putStageTiming(durationMillis: Long): SharedPreferences.Editor {
+        val wall = System.currentTimeMillis()
+        val elapsed = SystemClock.elapsedRealtime()
+        return this
+            .putLong(KEY_START_AT, wall)
+            .putLong(KEY_END_AT, wall + durationMillis)
+            .putLong(KEY_START_ELAPSED, elapsed)
+            .putLong(KEY_END_ELAPSED, elapsed + durationMillis)
+    }
+
     /** 普通专注：单一工作段。 */
     fun start(context: Context, minutes: Int) {
         prefs(context).edit()
-            .putLong(KEY_START_AT, System.currentTimeMillis())
-            .putLong(KEY_END_AT, System.currentTimeMillis() + minutes * 60_000L)
             .putString(KEY_PHASE, "work")
             .putInt(KEY_ROUND, 0)
             .putBoolean(KEY_CYCLE, false)
+            .putStageTiming(minutes * 60_000L)
             .apply()
     }
 
@@ -101,7 +118,10 @@ object FocusSession {
     fun startAtMillis(context: Context): Long = prefs(context).getLong(KEY_START_AT, 0L)
     fun endAtMillis(context: Context): Long = prefs(context).getLong(KEY_END_AT, 0L)
 
-    fun isActive(context: Context): Boolean = endAtMillis(context) > System.currentTimeMillis()
+    fun isActive(context: Context): Boolean {
+        if (endAtMillis(context) <= 0L) return false
+        return remainingMillis(context) > 0L
+    }
 
     /** 当前是否处于"需要上锁"的工作段。 */
     fun isWorkStage(context: Context): Boolean =
@@ -111,8 +131,23 @@ object FocusSession {
     fun isBreakStage(context: Context): Boolean =
         currentPhase(context) == Phase.BREAK && isActive(context)
 
-    fun remainingMillis(context: Context): Long =
-        (endAtMillis(context) - System.currentTimeMillis()).coerceAtLeast(0L)
+    /**
+     * 剩余毫秒。
+     *
+     * 以**单调时钟** SystemClock.elapsedRealtime 为准 —— 用户把系统时间往前拨
+     * 也不能提前解锁。设备重启后单调时钟归零，自动回退到墙钟（配合 BootReceiver 恢复）。
+     */
+    fun remainingMillis(context: Context): Long {
+        val p = prefs(context)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val startElapsed = p.getLong(KEY_START_ELAPSED, 0L)
+        val endElapsed = p.getLong(KEY_END_ELAPSED, 0L)
+        if (endElapsed > 0L && nowElapsed >= startElapsed) {
+            return (endElapsed - nowElapsed).coerceAtLeast(0L)
+        }
+        // 重启过（或旧数据）：回退到墙钟
+        return (p.getLong(KEY_END_AT, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
 
     fun plannedMillis(context: Context): Long {
         val p = prefs(context)
@@ -121,11 +156,9 @@ object FocusSession {
 
     /** 开启一个阶段。durationMillis 为**毫秒**（调用方已换算好）。 */
     private fun startStage(context: Context, phase: Phase, durationMillis: Long) {
-        val now = System.currentTimeMillis()
         prefs(context).edit()
-            .putLong(KEY_START_AT, now)
-            .putLong(KEY_END_AT, now + durationMillis)
             .putString(KEY_PHASE, if (phase == Phase.WORK) "work" else "break")
+            .putStageTiming(durationMillis)
             .apply()
     }
 
@@ -133,6 +166,8 @@ object FocusSession {
         prefs(context).edit()
             .remove(KEY_START_AT)
             .remove(KEY_END_AT)
+            .remove(KEY_START_ELAPSED)
+            .remove(KEY_END_ELAPSED)
             .remove(KEY_PHASE)
             .apply()
     }
@@ -145,7 +180,8 @@ object FocusSession {
         val p = prefs(context)
         val endAt = p.getLong(KEY_END_AT, 0L)
         if (endAt <= 0L) return false
-        if (System.currentTimeMillis() < endAt) return false
+        // 用单调计时判断，改系统时间不会让阶段提前结算
+        if (remainingMillis(context) > 0L) return false
 
         val phase = currentPhase(context)
         val cycle = p.getBoolean(KEY_CYCLE, false)
@@ -251,6 +287,15 @@ object FocusSession {
     fun pinEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_PIN, false)
     fun setPinEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_PIN, enabled).apply()
+    }
+
+    /**
+     * 禅定严格模式：专注期间连桌面（Launcher）和通知栏一起锁死，Home 键形同虚设。
+     * 默认 false —— 保留原「允许回桌面 / 下拉通知栏」的温和锁。
+     */
+    fun strictEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_STRICT, false)
+    fun setStrictEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_STRICT, enabled).apply()
     }
 
     /** 结束/阶段切换时是否震动。 */

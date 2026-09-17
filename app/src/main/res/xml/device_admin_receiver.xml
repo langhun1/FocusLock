@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  只声明真正用到的策略，避免在系统「设备管理应用」里出现吓人的多余权限提示。
+  Device Owner 身份本身不需要这里声明策略。
+-->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+    </uses-policies>
+</device-admin>
