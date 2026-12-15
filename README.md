@@ -1,5 +1,7 @@
 # FocusLock 🔒
 
+[专注锁作者的爱发电主页 · https://ifdian.net/a/langhun](https://ifdian.net/a/langhun)
+
 **Lock your phone. Lock in your focus.**
 
 FocusLock is a minimalist Android "digital lockbox" app. Set a timer, and your phone becomes a black screen with only a countdown — you can't exit, switch apps, or doom-scroll. When the timer ends, it vibrates and unlocks automatically. Perfect for studying, deep work, and breaking phone addiction.
